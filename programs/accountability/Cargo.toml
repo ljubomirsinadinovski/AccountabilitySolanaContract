@@ -1,0 +1,29 @@
+[package]
+name = "accountability"
+version = "0.1.0"
+description = "Accountability: SOL-staked TODO checklist escrow"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "accountability"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = "1.1.2"
+solana-sha256-hasher = "3.1.0"
+
+# Anchor's macros emit cfg checks for features this crate never declares
+# (debug and allocator hooks). Declare them as known values so the compiler
+# stops warning; they stay disabled.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(feature, values("anchor-debug", "custom-heap", "custom-panic"))',
+] }

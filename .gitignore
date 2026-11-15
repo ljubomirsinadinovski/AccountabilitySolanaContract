@@ -1,0 +1,9 @@
+/target/
+/.anchor/
+/keys/
+*-keypair.json
+*.pem
+*.key
+.env
+.env.*
+.DS_Store
