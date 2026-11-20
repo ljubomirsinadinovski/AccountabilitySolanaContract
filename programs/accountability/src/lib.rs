@@ -72,26 +72,21 @@ pub mod accountability {
     use super::*;
 
     /// Initializes the global config with its fixed admin and initial forfeit
-    /// destination.
-    pub fn initialize_config(
-        ctx: Context<InitializeConfig>,
-        forfeit_destination: Pubkey,
-    ) -> Result<()> {
-        require!(forfeit_destination != Pubkey::default(), AccountabilityError::InvalidForfeitDestination);
+    /// destination, the `destination` account passed in.
+    pub fn initialize_config(ctx: Context<InitializeConfig>) -> Result<()> {
+        require_plain_wallet(&ctx.accounts.destination)?;
         let config = &mut ctx.accounts.config;
         config.admin = ctx.accounts.admin.key();
-        config.forfeit_destination = forfeit_destination;
+        config.forfeit_destination = ctx.accounts.destination.key();
         config.bump = ctx.bumps.config;
         Ok(())
     }
 
-    /// Updates the forfeit destination. The config admin is immutable.
-    pub fn update_forfeit_destination(
-        ctx: Context<UpdateForfeitDestination>,
-        forfeit_destination: Pubkey,
-    ) -> Result<()> {
-        require!(forfeit_destination != Pubkey::default(), AccountabilityError::InvalidForfeitDestination);
-        ctx.accounts.config.forfeit_destination = forfeit_destination;
+    /// Updates the forfeit destination to the `destination` account passed in.
+    /// The config admin is immutable.
+    pub fn update_forfeit_destination(ctx: Context<UpdateForfeitDestination>) -> Result<()> {
+        require_plain_wallet(&ctx.accounts.destination)?;
+        ctx.accounts.config.forfeit_destination = ctx.accounts.destination.key();
         Ok(())
     }
 
@@ -233,6 +228,22 @@ pub mod accountability {
     }
 }
 
+/// The forfeit destination must be a plain wallet: owned by the System
+/// Program and holding no data. SOL sent to an account another program owns
+/// (a token account, a mint, another contract's account) can only be moved by
+/// that program, so a mistaken destination would trap every forfeit for good.
+/// A multisig vault passes, and so does an address that never held SOL, which
+/// the runtime presents as an empty System Program account.
+fn require_plain_wallet(destination: &UncheckedAccount) -> Result<()> {
+    require!(
+        destination.key() != Pubkey::default()
+            && destination.owner == &anchor_lang::system_program::ID
+            && destination.data_is_empty(),
+        AccountabilityError::InvalidForfeitDestination
+    );
+    Ok(())
+}
+
 #[derive(Accounts)]
 pub struct InitializeConfig<'info> {
     #[account(
@@ -249,6 +260,9 @@ pub struct InitializeConfig<'info> {
     )]
     pub admin: Signer<'info>,
     pub system_program: Program<'info, System>,
+    /// CHECK: only read, and require_plain_wallet refuses anything but a plain
+    /// System Program wallet with no data.
+    pub destination: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -261,6 +275,9 @@ pub struct UpdateForfeitDestination<'info> {
     )]
     pub config: Account<'info, Config>,
     pub admin: Signer<'info>,
+    /// CHECK: only read, and require_plain_wallet refuses anything but a plain
+    /// System Program wallet with no data.
+    pub destination: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -434,6 +451,6 @@ pub enum AccountabilityError {
     // so adding one anywhere else would renumber the ones before it.
     #[msg("This is not the checklist the transaction was signed for: it was replaced")]
     WrongChecklist,
-    #[msg("Forfeit destination cannot be the default public key")]
+    #[msg("Forfeit destination must be a plain wallet: owned by the System Program, with no data")]
     InvalidForfeitDestination,
 }
