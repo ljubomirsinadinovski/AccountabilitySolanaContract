@@ -10,4 +10,10 @@ With Rust and the Agave Solana tools installed, run this from the repository roo
 cargo build-sbf -- --locked
 ```
 
-The compiled program is written to `target/deploy/accountability.so`.
+The compiled program is written to `target/deploy/accountability.so`. A default build is the devnet program. To build the mainnet program, add the `mainnet` feature:
+
+```sh
+cargo build-sbf --features mainnet -- --locked
+```
+
+The source holds both networks' program address and config admin. An all-ones address (`11111111111111111111111111111111`) means the program is not deployed on that network yet.

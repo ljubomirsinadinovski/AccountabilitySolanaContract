@@ -10,6 +10,8 @@ name = "accountability"
 
 [features]
 default = []
+# Builds the mainnet program: its address and config admin (see lib.rs).
+mainnet = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

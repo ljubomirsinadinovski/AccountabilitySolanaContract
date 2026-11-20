@@ -2,6 +2,9 @@
 members = ["programs/*"]
 resolver = "2"
 
+[workspace.metadata.cli]
+solana = "4.1.1"
+
 [profile.release]
 overflow-checks = true
 lto = "fat"

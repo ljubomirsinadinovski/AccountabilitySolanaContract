@@ -10,7 +10,7 @@
 //! never sees plaintext: task text arrives as client-side-encrypted ciphertext.
 //!
 //! Money paths (invariants, each covered by a test):
-//! - `create`  : validates deadline ≤ 168h, amount ≥ the escrow account's
+//! - `create`  : validates a 1 hour to 168 hour window, amount ≥ the escrow account's
 //!               current rent, read from the Rent sysvar (no upper cap,
 //!               each staker chooses how much of their own SOL to put at risk).
 //! - `complete`: only the staking wallet, accepted until deadline + 600s grace;
@@ -27,32 +27,45 @@
 
 use anchor_lang::prelude::*;
 
+// The program's address on each network. Both stay in the source, so the
+// published code always matches both deployed programs: a default build is
+// the devnet program, `cargo build-sbf --features mainnet` the mainnet one.
+// The all-ones address means "not deployed there yet"; the deploy script
+// fills it in once, the first time it deploys to that network.
+#[cfg(not(feature = "mainnet"))]
 declare_id!("12tngP6WZ9mxFnFe2aH3bPMPvwipbyZJnP4G8JCiRV5b");
+#[cfg(feature = "mainnet")]
+declare_id!("11111111111111111111111111111111");
 
 /// Deadlines are relative durations capped at one week.
 pub const MAX_DURATION_SECONDS: i64 = 168 * 60 * 60;
-/// Floor on the commitment window. The UI's shortest option is 1 hour (3600s);
-/// this on-chain floor sits one minute below it (3540s) on purpose, so a
-/// legitimate "1 hour" selection can never be rejected by a small clock/latency
-/// skew between the user's click and when the transaction actually executes.
-/// Anything shorter still isn't a meaningful commitment.
-pub const MIN_DURATION_SECONDS: i64 = 59 * 60;
+/// Floor on the commitment window: 1 hour (3600s). The window is relative,
+/// added to the chain's own clock inside `create()`, so no device clock is
+/// involved; the app offers the same floor. Anything shorter isn't a
+/// meaningful commitment.
+pub const MIN_DURATION_SECONDS: i64 = 60 * 60;
 /// Disclosed settlement allowance: complete() accepted until deadline + grace,
 /// claim() only strictly after it, so the collector can never race the user.
 pub const GRACE_SECONDS: i64 = 600;
 /// Ciphertext allocation. Settle & re-stake sends claim() and create() in ONE
-/// legacy Solana transaction (1232 bytes), and with the claim beside it 889
-/// bytes of ciphertext is the most that fits. A create() on its own would fit
-/// 900, but then a list that long could never be re-staked in one approval.
-pub const MAX_CIPHERTEXT_LEN: usize = 889;
+/// legacy Solana transaction (1232 bytes), together with the app's
+/// compute-price instruction (44 bytes), which stops wallets from adding a fee
+/// instruction of their own after the user approved the transaction. With
+/// both beside it, 845 bytes of ciphertext is the most that fits.
+pub const MAX_CIPHERTEXT_LEN: usize = 845;
 
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const COMMITMENT_SEED: &[u8] = b"commitment";
 
-/// Config-admin public key. The deployment script replaces the placeholder
-/// before building; tests load the matching local admin key when one exists.
+/// Config-admin public key, one per network like the program address above.
+/// The deployment script fills in a network's key the first time it deploys
+/// there; tests build with a disposable admin instead.
+#[cfg(not(feature = "mainnet"))]
 pub const INITIAL_ADMIN_PUBKEY: Pubkey =
     pubkey!("8GSQEwCUUZhA5GZhWApLKgW7ZJyKxV7wsmHHgDfySHB1");
+#[cfg(feature = "mainnet")]
+pub const INITIAL_ADMIN_PUBKEY: Pubkey =
+    pubkey!("11111111111111111111111111111111");
 
 #[program]
 pub mod accountability {
@@ -64,6 +77,7 @@ pub mod accountability {
         ctx: Context<InitializeConfig>,
         forfeit_destination: Pubkey,
     ) -> Result<()> {
+        require!(forfeit_destination != Pubkey::default(), AccountabilityError::InvalidForfeitDestination);
         let config = &mut ctx.accounts.config;
         config.admin = ctx.accounts.admin.key();
         config.forfeit_destination = forfeit_destination;
@@ -76,6 +90,7 @@ pub mod accountability {
         ctx: Context<UpdateForfeitDestination>,
         forfeit_destination: Pubkey,
     ) -> Result<()> {
+        require!(forfeit_destination != Pubkey::default(), AccountabilityError::InvalidForfeitDestination);
         ctx.accounts.config.forfeit_destination = forfeit_destination;
         Ok(())
     }
@@ -149,32 +164,20 @@ pub mod accountability {
     /// active commitment slot.
     ///
     /// The creation time and ciphertext hash name the checklist the owner
-    /// was looking at when they signed, including same-second replacements. The PDA is reused across a wallet's
-    /// checklists, so without it a transaction signed for one checklist, then
-    /// held in the wallet while that checklist was replaced, would complete
-    /// the replacement.
+    /// was looking at when they signed, including same-second replacements.
+    /// The PDA is reused across a wallet's checklists, so without it a
+    /// transaction signed for one checklist, then held in the wallet while
+    /// that checklist was replaced, would complete the replacement.
     pub fn complete(
         ctx: Context<Complete>,
         expected_created_at: i64,
         expected_ciphertext_hash: [u8; 32],
     ) -> Result<()> {
         let commitment = &ctx.accounts.commitment;
-        require!(
-            commitment.created_at == expected_created_at
-                && solana_sha256_hasher::hash(
-                    &commitment.ciphertext[..commitment.cipher_len as usize],
-                )
-                .to_bytes()
-                    == expected_ciphertext_hash,
-            AccountabilityError::WrongChecklist
-        );
+        commitment.require_same_checklist(expected_created_at, &expected_ciphertext_hash)?;
         let now = Clock::get()?.unix_timestamp;
-        let settlement_deadline = commitment
-            .deadline
-            .checked_add(GRACE_SECONDS)
-            .ok_or(AccountabilityError::DurationInvalid)?;
         require!(
-            now <= settlement_deadline,
+            now <= commitment.settlement_deadline()?,
             AccountabilityError::SettlementOver
         );
 
@@ -192,12 +195,8 @@ pub mod accountability {
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
         let commitment = &ctx.accounts.commitment;
         let now = Clock::get()?.unix_timestamp;
-        let settlement_deadline = commitment
-            .deadline
-            .checked_add(GRACE_SECONDS)
-            .ok_or(AccountabilityError::DurationInvalid)?;
         require!(
-            now > settlement_deadline,
+            now > commitment.settlement_deadline()?,
             AccountabilityError::SettlementNotOver
         );
 
@@ -221,15 +220,7 @@ pub mod accountability {
         expected_ciphertext_hash: [u8; 32],
     ) -> Result<()> {
         let commitment = &ctx.accounts.commitment;
-        require!(
-            commitment.created_at == expected_created_at
-                && solana_sha256_hasher::hash(
-                    &commitment.ciphertext[..commitment.cipher_len as usize],
-                )
-                .to_bytes()
-                    == expected_ciphertext_hash,
-            AccountabilityError::WrongChecklist
-        );
+        commitment.require_same_checklist(expected_created_at, &expected_ciphertext_hash)?;
         let now = Clock::get()?.unix_timestamp;
         emit!(CommitmentForfeited {
             wallet: commitment.owner,
@@ -282,7 +273,7 @@ pub struct Create<'info> {
         seeds = [COMMITMENT_SEED, owner.key().as_ref()],
         bump
     )]
-    pub commitment: Account<'info, Commitment>,
+    pub commitment: Box<Account<'info, Commitment>>,
     #[account(mut)]
     pub owner: Signer<'info>,
     pub system_program: Program<'info, System>,
@@ -297,7 +288,7 @@ pub struct Complete<'info> {
         has_one = owner @ AccountabilityError::OwnerOnly,
         close = owner
     )]
-    pub commitment: Account<'info, Commitment>,
+    pub commitment: Box<Account<'info, Commitment>>,
     #[account(mut)]
     pub owner: Signer<'info>,
 }
@@ -312,7 +303,7 @@ pub struct Claim<'info> {
         bump = commitment.bump,
         close = destination
     )]
-    pub commitment: Account<'info, Commitment>,
+    pub commitment: Box<Account<'info, Commitment>>,
     /// CHECK: enforced to be the config-PDA forfeit destination; lamports-only
     /// recipient, no data is read or written.
     #[account(
@@ -335,7 +326,7 @@ pub struct Forfeit<'info> {
         has_one = owner @ AccountabilityError::OwnerOnly,
         close = destination
     )]
-    pub commitment: Account<'info, Commitment>,
+    pub commitment: Box<Account<'info, Commitment>>,
     #[account(mut)]
     pub owner: Signer<'info>,
     /// CHECK: enforced to be the config-PDA forfeit destination; lamports-only
@@ -366,6 +357,28 @@ pub struct Commitment {
     pub bump: u8,
     pub cipher_len: u16,
     pub ciphertext: [u8; MAX_CIPHERTEXT_LEN],
+}
+
+impl Commitment {
+    /// The last second `complete()` is accepted: the deadline plus the
+    /// settlement period. `claim()` opens one second later.
+    fn settlement_deadline(&self) -> Result<i64> {
+        Ok(self
+            .deadline
+            .checked_add(GRACE_SECONDS)
+            .ok_or(AccountabilityError::DurationInvalid)?)
+    }
+
+    /// Refuses unless this is the checklist the owner signed for: the same
+    /// creation time and the same encrypted content.
+    fn require_same_checklist(&self, created_at: i64, ciphertext_hash: &[u8; 32]) -> Result<()> {
+        let hash = solana_sha256_hasher::hash(&self.ciphertext[..self.cipher_len as usize]).to_bytes();
+        require!(
+            self.created_at == created_at && hash == *ciphertext_hash,
+            AccountabilityError::WrongChecklist
+        );
+        Ok(())
+    }
 }
 
 #[event]
@@ -411,7 +424,7 @@ pub enum AccountabilityError {
     SettlementOver,
     #[msg("The settlement period after the deadline has not ended yet")]
     SettlementNotOver,
-    #[msg("Only the staking wallet can complete this commitment")]
+    #[msg("Only the staking wallet can complete or forfeit this commitment")]
     OwnerOnly,
     #[msg("Only the config admin can do this")]
     AdminOnly,
@@ -421,4 +434,6 @@ pub enum AccountabilityError {
     // so adding one anywhere else would renumber the ones before it.
     #[msg("This is not the checklist the transaction was signed for: it was replaced")]
     WrongChecklist,
+    #[msg("Forfeit destination cannot be the default public key")]
+    InvalidForfeitDestination,
 }
