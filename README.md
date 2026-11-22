@@ -17,3 +17,17 @@ cargo build-sbf --features mainnet -- --locked
 ```
 
 The source holds both networks' program address and config admin. An all-ones address (`11111111111111111111111111111111`) means the program is not deployed on that network yet.
+
+## Mainnet
+
+The mainnet program is `8qwhpwPP6v7hZfZRNPsH53ehxytvEnNYGKxqGhVrX3rK`. Its upgrade authority is burned, so the deployed code can never change.
+
+To check that it is this source, build it reproducibly with [solana-verify](https://github.com/Ellipsis-Labs/solana-verifiable-build) 0.5.2 (Docker required) and compare the hashes:
+
+```sh
+solana-verify build --library-name accountability -- --features mainnet
+solana-verify get-executable-hash target/deploy/accountability.so
+solana-verify get-program-hash -u https://api.mainnet-beta.solana.com 8qwhpwPP6v7hZfZRNPsH53ehxytvEnNYGKxqGhVrX3rK
+```
+
+Both hashes are `432377c729ff5d7d8f0012fa01e3e0745f8989cb055e4cc20de6c416542e4fc2`.

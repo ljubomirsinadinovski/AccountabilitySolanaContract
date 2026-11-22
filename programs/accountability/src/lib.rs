@@ -35,7 +35,7 @@ use anchor_lang::prelude::*;
 #[cfg(not(feature = "mainnet"))]
 declare_id!("12tngP6WZ9mxFnFe2aH3bPMPvwipbyZJnP4G8JCiRV5b");
 #[cfg(feature = "mainnet")]
-declare_id!("11111111111111111111111111111111");
+declare_id!("8qwhpwPP6v7hZfZRNPsH53ehxytvEnNYGKxqGhVrX3rK");
 
 /// Deadlines are relative durations capped at one week.
 pub const MAX_DURATION_SECONDS: i64 = 168 * 60 * 60;
@@ -65,7 +65,7 @@ pub const INITIAL_ADMIN_PUBKEY: Pubkey =
     pubkey!("8GSQEwCUUZhA5GZhWApLKgW7ZJyKxV7wsmHHgDfySHB1");
 #[cfg(feature = "mainnet")]
 pub const INITIAL_ADMIN_PUBKEY: Pubkey =
-    pubkey!("11111111111111111111111111111111");
+    pubkey!("GJJa4fHW8Vcc6xAfPhKSJ19BSok2EQta9PihN33zq4wt");
 
 #[program]
 pub mod accountability {
