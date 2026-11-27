@@ -1,6 +1,8 @@
-# Accountability Solana Program
+# Accountability Web3 Solana Program
 
-Accountability lets a wallet stake SOL on an encrypted checklist. The program allows one active checklist per wallet. The staking wallet can complete it and recover the stake and account rent through the deadline plus a 10-minute transaction settlement period. The owner can forfeit early, and anyone can claim an expired stake after the settlement period. Forfeits and expired stakes go to the destination stored in the program's configuration account.
+The escrow program behind [Accountability Web3](https://todo.sinadino.com), a commitment contract for your TODO list on Solana: stake SOL on a checklist with a deadline from 1 hour to 7 days, sign complete in time and the program refunds you. The app runs at [todo.sinadino.com](https://todo.sinadino.com); this repository holds only the on-chain program.
+
+Accountability Web3 lets a wallet stake SOL on an encrypted checklist. The program allows one active checklist per wallet. The staking wallet can complete it and recover the stake and account rent through the deadline plus a 10-minute transaction settlement period. The owner can forfeit early, and anyone can claim an expired stake after the settlement period. Forfeits and expired stakes go to the destination stored in the program's configuration account.
 
 ## Build
 
